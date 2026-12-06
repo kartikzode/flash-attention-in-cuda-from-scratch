@@ -121,8 +121,58 @@ __device__ float dot_product(const float* a, const float* b, int n) {
     return val;
 }
 
-# Step 7 - matmul (not yet solved)
-# TODO: implement
+# Step 7 - matmul
+__global__ void matmul(const float* a, const float* b, float* c, int m, int k, int n) {
+    // TODO: compute C = A * B for row-major matrices
+
+    constexpr int MAX_TILE = 16;
+    __shared__ float Ads [MAX_TILE] [MAX_TILE];
+    __shared__ float Bds [MAX_TILE] [MAX_TILE];
+
+    int bx = blockIdx.x ; int by = blockIdx.y;
+    int tx = threadIdx.x; int ty = threadIdx.y;
+    int tile_w = blockDim.x; int tile_h = blockDim.y;
+
+    // Get the row and column value of the C matrix to work on
+    int row = by * tile_h + ty;
+    int col = bx * tile_w + tx;
+
+    // Loop over the A and B tiles required to compute C elements
+    float value = 0.0f;
+    int num_tiles = (k + tile_w - 1) / tile_w;
+    for(int ph = 0; ph < num_tiles; ++ph) {
+        
+        // Collaborative loading of A and B tiles into Shares Memory
+        int a_col = ph * tile_w + tx;
+        if (row < m && a_col < k) {
+            Ads[ty][tx] = a[row*k + a_col];
+        } else {
+            Ads[ty][tx] = 0.0f;
+        }
+
+        int b_row = ph * tile_h + ty;
+        if (b_row < k && col < n) {
+            Bds[ty][tx] = b[b_row*n + col];
+        } else {
+            Bds[ty][tx] = 0.0f;
+        }
+
+        // Wait until all threads in the block have loaded their elements
+        __syncthreads();
+
+        // 3. Multiply the two tiles together
+        for (int i = 0; i < tile_w; ++i) {
+            value += Ads[ty][i] * Bds[i][tx];
+        }
+
+        // Wait before the next iteration overwrites Ads and Bds
+        __syncthreads();
+    }
+
+    if (row < m && col < n) {
+        c[row * n + col] = value;
+    }
+}
 
 # Step 8 - transpose (not yet solved)
 # TODO: implement
