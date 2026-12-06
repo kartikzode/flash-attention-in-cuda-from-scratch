@@ -78,8 +78,48 @@ __global__ void row_sum(const float* matrix, float* out, int rows, int cols) {
     }
 }
 
-# Step 6 - dot_product (not yet solved)
-# TODO: implement
+# Step 6 - dot_product
+__device__ float dot_product(const float* a, const float* b, int n) {
+    // TODO: return the dot product of a and b
+    float val0 = 0.0f;
+    float val1 = 0.0f;
+    float val2 = 0.0f;
+    float val3 = 0.0f;
+    int i = 0;
+
+    // 16-byte alignment check
+    bool aligned = ((reinterpret_cast<unsigned long long>(a) & 15) == 0) &&
+                   ((reinterpret_cast<unsigned long long>(b) & 15) == 0);
+
+    if (aligned) {
+        const float4* a4 = reinterpret_cast<const float4*>(a);
+        const float4* b4 = reinterpret_cast<const float4*>(b);
+        int vec_n = n/4;
+        
+        #pragma unroll 4
+        for (int j = 0; j < vec_n; j++) {
+            float4 va = a4[j];
+            float4 vb = b4[j];
+
+            // 4 independent FMA chains to hide pipeline latency
+            val0 = fmaf(va.x, vb.x, val0);
+            val1 = fmaf(va.y, vb.y, val1);
+            val2 = fmaf(va.z, vb.z, val2);
+            val3 = fmaf(va.w, vb.w, val3);
+        }
+        i = vec_n * 4;
+    }
+
+    // combining the 4 partial accumulators
+    float val = (val0 + val1) + (val2 + val3);
+
+    // Scalar cleanup for remaining elements (or unligned inputs)
+    for (; i < n; i++) {
+        val = fmaf(a[i], b[i], val);
+    }
+
+    return val;
+}
 
 # Step 7 - matmul (not yet solved)
 # TODO: implement
