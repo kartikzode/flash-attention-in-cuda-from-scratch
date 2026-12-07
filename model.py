@@ -239,8 +239,58 @@ __global__ void qk_scores(const float* q, const float* k, float* scores, int seq
     }
 }
 
-# Step 10 - softmax_rows (not yet solved)
-# TODO: implement
+# Step 10 - softmax_rows
+__global__ void softmax_rows(float* matrix, int rows, int cols) {
+    int r = blockIdx.x;
+    int tid = threadIdx.x;
+
+    if (r >= rows) return;
+
+    // 1. Find per-row maximum
+    float local_max = -INFINITY;
+    for (int c = tid; c < cols; c += blockDim.x) {
+        local_max = fmaxf(local_max, matrix[r * cols + c]);
+    }
+
+    __shared__ float sdata[128];
+    sdata[tid] = local_max;
+    __syncthreads();
+
+    for (int stride = blockDim.x / 2; stride > 0; stride /= 2) {
+        if (tid < stride) {
+            sdata[tid] = fmaxf(sdata[tid], sdata[tid + stride]);
+        }
+        __syncthreads();
+    }
+
+    float row_max = sdata[0];
+    __syncthreads(); // Ensure all threads read row_max before sdata is reused
+
+    // 2. Exponentiate (shifted by row_max) and accumulate per-row sum
+    float local_sum = 0.0f;
+    for (int c = tid; c < cols; c += blockDim.x) {
+        float val = expf(matrix[r * cols + c] - row_max);
+        matrix[r * cols + c] = val;
+        local_sum += val;
+    }
+
+    sdata[tid] = local_sum;
+    __syncthreads();
+
+    for (int stride = blockDim.x / 2; stride > 0; stride /= 2) {
+        if (tid < stride) {
+            sdata[tid] += sdata[tid + stride];
+        }
+        __syncthreads();
+    }
+
+    float row_sum = sdata[0];
+
+    // 3. Normalize each element in place
+    for (int c = tid; c < cols; c += blockDim.x) {
+        matrix[r * cols + c] /= row_sum;
+    }
+}
 
 # Step 11 - pv_matmul (not yet solved)
 # TODO: implement
