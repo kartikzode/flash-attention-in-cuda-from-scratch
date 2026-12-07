@@ -212,8 +212,32 @@ __global__ void transpose(const float* in, float* out, int rows, int cols) {
 
 }
 
-# Step 9 - qk_scores (not yet solved)
-# TODO: implement
+# Step 9 - qk_scores
+__global__ void qk_scores(const float* q, const float* k, float* scores, int seq_len, int head_dim) {
+    // TODO: compute scores[i, j] = dot(q_row_i, k_row_j) / sqrt(head_dim)
+
+    int bx = blockIdx.x ; int by = blockIdx.y;
+    int tx= threadIdx.x ; int ty = threadIdx.y;
+    int tile_w = blockDim.x ; int tile_h = blockDim.y;
+
+    int row = by*tile_h + ty;
+    int col = bx*tile_w + tx;
+
+    if (row < seq_len && col < seq_len) {
+
+        q += row*head_dim;
+        k += col*head_dim; 
+
+        float val = 0.0f;
+        val = dot_product(q, k, head_dim);
+        float scalar = rsqrt(static_cast<float>(head_dim));
+
+        val *= scalar;
+
+
+        scores[row*seq_len + col] = val;
+    }
+}
 
 # Step 10 - softmax_rows (not yet solved)
 # TODO: implement
