@@ -174,8 +174,43 @@ __global__ void matmul(const float* a, const float* b, float* c, int m, int k, i
     }
 }
 
-# Step 8 - transpose (not yet solved)
-# TODO: implement
+# Step 8 - transpose
+__global__ void transpose(const float* in, float* out, int rows, int cols) {
+    // TODO: write out[c*rows + r] = in[r*cols + c]
+    
+    constexpr int TILE = 16;
+    __shared__ float tile [TILE][TILE + 1];
+
+    int bx = blockIdx.x ; int by = blockIdx.y;
+    int tx = threadIdx.x; int ty = threadIdx.y;
+    int tile_w = blockDim.x; int tile_h = blockDim.y;
+
+    // Get the row and column value of the in matrix to transpose
+    int row = by * tile_h + ty;
+    int col = bx * tile_w + tx;
+
+    // Coalesced loads from VRAM to Shared mem
+    if (row < rows && col < cols) {
+
+        tile[ty][tx] = in[row*cols + col];
+
+    } else {
+        tile[ty][tx] = 0.0f;
+    }
+
+    __syncthreads();
+
+    // transposed offsets
+    int out_col = by*tile_h + tx;
+    int out_row = bx*tile_w + ty;
+
+    // Write to out matrix
+
+    if (out_row < cols && out_col < rows) {
+            out[out_row*rows + out_col] = tile[tx][ty];
+    }
+
+}
 
 # Step 9 - qk_scores (not yet solved)
 # TODO: implement
