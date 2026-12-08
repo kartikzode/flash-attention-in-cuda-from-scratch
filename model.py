@@ -343,8 +343,26 @@ __global__ void pv_matmul(const float* p, const float* v, float* out, int seq_le
 
 }
 
-# Step 12 - naive_attention (not yet solved)
-# TODO: implement
+# Step 12 - naive_attention
+void naive_attention(const float* d_q, const float* d_k, const float* d_v, float* d_out, int seq_len, int head_dim) {
+    // TODO: allocate scratch, launch qk_scores -> softmax_rows -> pv_matmul, free scratch
+
+    size_t bytes = static_cast<size_t>(seq_len) * seq_len * sizeof(float);
+    float* d_scores = nullptr;
+    cudaMalloc(&d_scores, bytes);
+
+    int BLOCKSIZE = 16;
+    dim3 scores_block(BLOCKSIZE, BLOCKSIZE), scores_grid((seq_len + BLOCKSIZE - 1)/ BLOCKSIZE, (seq_len + BLOCKSIZE - 1)/ BLOCKSIZE);
+    qk_scores<<<scores_grid, scores_block>>>(d_q, d_k, d_scores, seq_len, head_dim);
+
+    dim3 softmax_block(128), softmax_grid(seq_len);
+    softmax_rows<<<softmax_grid, softmax_block>>>(d_scores, seq_len, seq_len);
+
+
+    pv_matmul<<<scores_grid, scores_block>>>(d_scores, d_v, d_out, seq_len, head_dim);
+
+    cudaFree(d_scores);
+}
 
 # Step 13 - online_max (not yet solved)
 # TODO: implement
