@@ -292,8 +292,56 @@ __global__ void softmax_rows(float* matrix, int rows, int cols) {
     }
 }
 
-# Step 11 - pv_matmul (not yet solved)
-# TODO: implement
+# Step 11 - pv_matmul
+__global__ void pv_matmul(const float* p, const float* v, float* out, int seq_len, int head_dim) {
+    // TODO: compute out[i, d] = sum_j p[i, j] * v[j, d]
+    constexpr int TILE = 16;
+    __shared__ float p_tile [TILE][TILE];
+    __shared__ float v_tile [TILE][TILE];
+
+    int bx = blockIdx.x ; int by = blockIdx.y;
+    int tx= threadIdx.x ; int ty = threadIdx.y;
+    int tile_w = blockDim.x ; int tile_h = blockDim.y;
+
+    int row = by*tile_h + ty;
+    int col = bx*tile_w + tx;
+    int num_tiles = (seq_len + tile_w - 1) / tile_w;
+    float val = 0.0f;
+
+    // load tile of P and V
+    for (int tileIdx = 0; tileIdx < num_tiles; tileIdx++) {
+
+        int p_col = tileIdx*tile_w + tx;
+        if (row < seq_len && p_col < seq_len) {
+            p_tile[ty][tx] = p[row*seq_len + p_col];
+        } else {
+            p_tile[ty][tx] = 0.0f;
+        }
+
+        int v_row = tileIdx*tile_w + ty;
+        if (v_row < seq_len && col < head_dim) {
+            v_tile[ty][tx] = v[v_row*head_dim + col];
+        } else {
+            v_tile[ty][tx] = 0.0f;
+        }
+        
+        // Wait until all threads in the block have loaded their elements
+        __syncthreads();
+
+        // 3. Multiply the two tiles together
+        for (int i = 0; i < tile_w; ++i) {
+            val += p_tile[ty][i] * v_tile[i][tx];
+        }
+
+        // Wait before the next iteration overwrites Ads and Bds
+        __syncthreads();
+    }
+
+    if (row < seq_len && col < head_dim) {
+        out[row * head_dim + col] = val;
+    }
+
+}
 
 # Step 12 - naive_attention (not yet solved)
 # TODO: implement
