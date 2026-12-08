@@ -392,8 +392,31 @@ __device__ void rescale_output(float* out_row, int head_dim, float correction) {
     }
 }
 
-# Step 17 - load_tile (not yet solved)
-# TODO: implement
+# Step 17 - load_tile
+__device__ void load_tile(const float* src, float* shared_dst,
+                          int src_row_start, int src_col_start,
+                          int src_rows, int src_cols,
+                          int tile_rows, int tile_cols,
+                          int thread_id, int num_threads) {
+    // TODO: cooperatively copy the tile into shared_dst, zero-filling out-of-bounds positions.
+
+    int total_elements = tile_rows * tile_cols;
+    for (int i= thread_id; i < total_elements; i+= num_threads) {
+        int row = i / tile_cols;
+        int col = i % tile_cols;
+
+        int src_row = src_row_start + row;
+        int src_col = src_col_start + col;
+
+        if (src_row < src_rows && src_col < src_cols) {
+            shared_dst[i] = src[src_row* src_cols + src_col];
+        } else {
+            shared_dst[i] = 0.0f;
+        }
+    }
+
+    
+}
 
 # Step 18 - tile_scores (not yet solved)
 # TODO: implement
