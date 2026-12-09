@@ -522,8 +522,69 @@ if (num_threads >= 32 && num_threads % 32 == 0) {
     }
 }
 
-# Step 22 - accumulate_pv (not yet solved)
-# TODO: implement
+# Step 22 - accumulate_pv
+__device__ void accumulate_pv(const float* p_tile, const float* v_tile, float* out_acc, int tile_q, int tile_k, int head_dim, int thread_id, int num_threads) {
+    // TODO: cooperatively add P_tile * V_tile into out_acc
+    constexpr int TM = 4;
+    constexpr int TN = 4;
+
+    bool can_vectorize = (tile_q % TM == 0) &&
+                         (head_dim % TN == 0) &&
+                         ((reinterpret_cast<unsigned long long>(v_tile) & 15) == 0) &&
+                         ((reinterpret_cast<unsigned long long>(out_acc) & 15) == 0);
+
+    if (can_vectorize) {
+        int row_tiles = tile_q / TM;
+        int col_tiles = head_dim / TN;
+        int total_tiles = row_tiles * col_tiles;
+
+        for (int t = thread_id; t < total_tiles; t += num_threads) {
+            int row_base = (t / col_tiles) * TM;
+            int col_base = (t % col_tiles) * TN;
+
+            float4 acc[TM];
+            #pragma unroll
+            for (int i = 0; i < TM; ++i) {
+                acc[i] = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
+            }
+
+            for (int k = 0; k < tile_k; ++k) {
+                float4 v_reg = *reinterpret_cast<const float4*>(&v_tile[k * head_dim + col_base]);
+
+                #pragma unroll
+                for (int i = 0; i < TM; ++i) {
+                    float p_val = p_tile[(row_base + i) * tile_k + k];
+                    acc[i].x = fmaf(p_val, v_reg.x, acc[i].x);
+                    acc[i].y = fmaf(p_val, v_reg.y, acc[i].y);
+                    acc[i].z = fmaf(p_val, v_reg.z, acc[i].z);
+                    acc[i].w = fmaf(p_val, v_reg.w, acc[i].w);
+                }
+            }
+
+            #pragma unroll
+            for (int i = 0; i < TM; ++i) {
+                float4* out_ptr = reinterpret_cast<float4*>(&out_acc[(row_base + i) * head_dim + col_base]);
+                float4 prev = *out_ptr;
+                prev.x += acc[i].x;
+                prev.y += acc[i].y;
+                prev.z += acc[i].z;
+                prev.w += acc[i].w;
+                *out_ptr = prev;
+            }
+        }
+    } else {
+        int num_elements = tile_q * head_dim;
+        for (int i = thread_id; i < num_elements; i += num_threads) {
+            int row = i / head_dim;
+            int col = i % head_dim;
+            float out = 0.0f;
+            for (int k = 0; k < tile_k; ++k) {
+                out += p_tile[row * tile_k + k] * v_tile[k * head_dim + col];
+            }
+            out_acc[row * head_dim + col] += out;
+        }
+    }
+}
 
 # Step 23 - flash_attention_kernel (not yet solved)
 # TODO: implement
