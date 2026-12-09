@@ -442,8 +442,36 @@ __device__ void tile_scores(const float* q_tile, const float* k_tile, float* s_t
 
 }
 
-# Step 19 - tile_rowmax (not yet solved)
-# TODO: implement
+# Step 19 - tile_rowmax
+__device__ void tile_rowmax(const float* s_tile, float* row_max_out, int tile_q, int tile_k, int thread_id, int num_threads) {
+    // TODO: write row_max_out[r] = max over c of s_tile[r, c]
+    if (num_threads >= 32 && num_threads % 32 == 0) {
+        int warp_id = thread_id / 32;
+        int lane_id = thread_id % 32;
+        int num_warps = num_threads / 32;
+
+        for (int row = warp_id; row < tile_q; row += num_warps) {
+            float max_val = -INFINITY;
+            for (int c = lane_id; c < tile_k; c += 32) {
+                max_val = fmaxf(max_val, s_tile[row * tile_k + c]);
+            }
+            for (int offset = 16; offset > 0; offset /= 2) {
+                max_val = fmaxf(max_val, __shfl_down_sync(0xffffffff, max_val, offset));
+            }
+            if (lane_id == 0) {
+                row_max_out[row] = max_val;
+            }
+        }
+    } else {
+        for (int row = thread_id; row < tile_q; row += num_threads) {
+            float max_val = -INFINITY;
+            for (int c = 0; c < tile_k; ++c) {
+                max_val = fmaxf(max_val, s_tile[row * tile_k + c]);
+            }
+            row_max_out[row] = max_val;
+        }
+    }
+}
 
 # Step 20 - tile_exp (not yet solved)
 # TODO: implement
