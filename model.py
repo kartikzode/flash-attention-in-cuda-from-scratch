@@ -488,8 +488,39 @@ __device__ void tile_exp(float* s_tile, const float* row_max,
     }
 }
 
-# Step 21 - tile_rowsum (not yet solved)
-# TODO: implement
+# Step 21 - tile_rowsum
+__device__ void tile_rowsum(const float* p_tile, float* row_sum_out,
+                            int tile_q, int tile_k,
+                            int thread_id, int num_threads) {
+    // TODO: cooperatively fill row_sum_out[r] with the sum of p_tile row r
+if (num_threads >= 32 && num_threads % 32 == 0) {
+        int warp_id = thread_id / 32;
+        int lane_id = thread_id % 32;
+        int num_warps = num_threads / 32;
+
+        for (int row = warp_id; row < tile_q; row += num_warps) {
+            float sum = 0.0f;
+            for (int c = lane_id; c < tile_k; c += 32) {
+                sum += p_tile[row * tile_k + c];
+            }
+            for (int offset = 16; offset > 0; offset /= 2) {
+                sum += __shfl_down_sync(0xffffffff, sum, offset);
+            }
+            if (lane_id == 0) {
+                row_sum_out[row] = sum;
+            }
+        }
+    } 
+    else {
+        for (int row = thread_id; row < tile_q; row += num_threads) {
+            float sum = 0.0f;
+            for (int c = 0; c < tile_k; ++c) {
+                sum += p_tile[row * tile_k + c];
+            }
+            row_sum_out[row] = sum;
+        }
+    }
+}
 
 # Step 22 - accumulate_pv (not yet solved)
 # TODO: implement
