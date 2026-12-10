@@ -715,6 +715,95 @@ __device__ void causal_mask(float* s_tile, int q_row_start, int k_col_start,
     }
 }
 
-# Step 26 - flash_attention_causal_kernel (not yet solved)
-# TODO: implement
+# Step 26 - flash_attention_causal_kernel
+__global__ void flash_attention_causal_kernel(const float* q, const float* k, const float* v,
+                                              float* out, int seq_len, int head_dim,
+                                              int tile_q, int tile_k, float scale) {
+    extern __shared__ float smem[];
+    int offset = 0;
+
+    float* q_tile      = smem + offset; offset += tile_q * head_dim;
+    float* k_tile      = smem + offset; offset += tile_k * head_dim;
+    float* v_tile      = smem + offset; offset += tile_k * head_dim;
+    float* s_tile      = smem + offset; offset += tile_q * tile_k;
+    float* out_acc     = smem + offset; offset += tile_q * head_dim;
+    float* running_max = smem + offset; offset += tile_q;
+    float* running_sum = smem + offset; offset += tile_q;
+    float* block_max   = smem + offset; offset += tile_q;
+    float* block_sum   = smem + offset; offset += tile_q;
+
+    int thread_id = threadIdx.x;
+    int num_threads = blockDim.x;
+    int q_start = blockIdx.x * tile_q;
+    if (q_start >= seq_len) return;
+
+    for (int i = thread_id; i < tile_q * head_dim; i += num_threads) {
+        out_acc[i] = 0.0f;
+    }
+    for (int i = thread_id; i < tile_q; i += num_threads) {
+        running_max[i] = -INFINITY;
+        running_sum[i] = 0.0f;
+    }
+    __syncthreads();
+
+    load_tile(q, q_tile, q_start, 0, seq_len, head_dim, tile_q, head_dim, thread_id, num_threads);
+    __syncthreads();
+
+    for (int kv_start = 0; kv_start < seq_len; kv_start += tile_k) {
+        load_tile(k, k_tile, kv_start, 0, seq_len, head_dim, tile_k, head_dim, thread_id, num_threads);
+        load_tile(v, v_tile, kv_start, 0, seq_len, head_dim, tile_k, head_dim, thread_id, num_threads);
+        __syncthreads();
+
+        tile_scores(q_tile, k_tile, s_tile, tile_q, tile_k, head_dim, scale, thread_id, num_threads);
+        __syncthreads();
+
+        // Mask out-of-bounds keys on partial tail K/V tiles
+        for (int idx = thread_id; idx < tile_q * tile_k; idx += num_threads) {
+            int c = idx % tile_k;
+            if (kv_start + c >= seq_len) {
+                s_tile[idx] = -INFINITY;
+            }
+        }
+        // Apply causal mask (query q_start + r cannot attend to key kv_start + c > q_start + r)
+        causal_mask(s_tile, q_start, kv_start, tile_q, tile_k, thread_id, num_threads);
+        __syncthreads();
+
+        tile_rowmax(s_tile, block_max, tile_q, tile_k, thread_id, num_threads);
+        __syncthreads();
+
+        tile_exp(s_tile, block_max, tile_q, tile_k, thread_id, num_threads);
+        __syncthreads();
+
+        tile_rowsum(s_tile, block_sum, tile_q, tile_k, thread_id, num_threads);
+        __syncthreads();
+
+        for (int r = thread_id; r < tile_q; r += num_threads) {
+            float old_max = running_max[r];
+            float new_max = online_max(old_max, block_max[r]);
+            float old_corr = correction_factor(old_max, new_max);
+            float blk_corr = correction_factor(block_max[r], new_max);
+
+            rescale_output(out_acc + r * head_dim, head_dim, old_corr);
+            for (int c = 0; c < tile_k; ++c) {
+                s_tile[r * tile_k + c] *= blk_corr;
+            }
+            running_sum[r] = update_running_sum(running_sum[r], old_corr, block_sum[r] * blk_corr);
+            running_max[r] = new_max;
+        }
+        __syncthreads();
+
+        accumulate_pv(s_tile, v_tile, out_acc, tile_q, tile_k, head_dim, thread_id, num_threads);
+        __syncthreads();
+    }
+
+    for (int idx = thread_id; idx < tile_q * head_dim; idx += num_threads) {
+        int r = idx / head_dim;
+        int c = idx % head_dim;
+        int global_r = q_start + r;
+        if (global_r < seq_len) {
+            float inv_sum = (running_sum[r] > 0.0f) ? (1.0f / running_sum[r]) : 0.0f;
+            out[global_r * head_dim + c] = out_acc[idx] * inv_sum;
+        }
+    }
+}
 
