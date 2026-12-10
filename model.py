@@ -675,8 +675,30 @@ __global__ void flash_attention_kernel(const float* q, const float* k, const flo
     }
 }
 
-# Step 24 - flash_attention_launcher (not yet solved)
-# TODO: implement
+# Step 24 - flash_attention_launcher
+void flash_attention_launcher(const float* d_q, const float* d_k, const float* d_v,
+                              float* d_out, int seq_len, int head_dim,
+                              int tile_q, int tile_k) {
+    if (seq_len <= 0) return;
+
+    float scale = 1.0f / sqrtf(static_cast<float>(head_dim));
+
+    int num_blocks = (seq_len + tile_q - 1) / tile_q;
+    int threads_per_block = 128;
+
+    size_t smem_floats = static_cast<size_t>(tile_q) * head_dim +  // q_tile
+                         static_cast<size_t>(tile_k) * head_dim +  // k_tile
+                         static_cast<size_t>(tile_k) * head_dim +  // v_tile
+                         static_cast<size_t>(tile_q) * tile_k +    // s_tile
+                         static_cast<size_t>(tile_q) * head_dim +  // out_acc
+                         static_cast<size_t>(tile_q) * 4;          // running_max, running_sum, block_max, block_sum
+
+    size_t shared_mem_bytes = smem_floats * sizeof(float);
+
+    flash_attention_kernel<<<num_blocks, threads_per_block, shared_mem_bytes>>>(
+        d_q, d_k, d_v, d_out, seq_len, head_dim, tile_q, tile_k, scale
+    );
+}
 
 # Step 25 - causal_mask (not yet solved)
 # TODO: implement
